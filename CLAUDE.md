@@ -63,11 +63,11 @@ Experiment2Feedback.feedback()   result + 期望 → HypothesisFeedback(decision
 2. **Docker 路径（显式选 `docker`）**：[rdagent/scenarios/qlib/docker/Dockerfile](rdagent/scenarios/qlib/docker/Dockerfile) 基于官方 pytorch 镜像 clone qlib pin `2fb9380b` 构建镜像 `local_qlib:latest`（[rdagent/utils/env.py:1042](rdagent/utils/env.py#L1042) `QlibDockerConf`），宿主 `~/.qlib/` 挂到容器 `/root/.qlib/`。换 qlib **代码**需改 Dockerfile 或 `QLIB_DOCKER_IMAGE` 指向自建镜像。
 3. **因子编码器自测与 Docker 无关**：跑 LLM 生成的 `factor.py` 是 `subprocess` + `FACTOR_CoSTEER_PYTHON_BIN`（默认 `python`）在当前进程环境裸跑（[rdagent/components/coder/factor_coder/factor.py:169](rdagent/components/coder/factor_coder/factor.py#L169)），确保当前环境有 pandas 等依赖即可。
 
-⚠️ 两个坑：① Makefile `make init-qlib-env` 建的环境叫 `qlibRDAgent`，与代码实际用的 `rdagent4qlib` **对不上**，该 target 已过时；② `LocalEnv._run` 的 PATH 拼接是 POSIX 风格（`bin_path.split(":")` + `/bin/`），Windows 上前插会失效——在 Windows 用 conda 模式时，**先 `conda activate rdagent4qlib` 再启动 rdagent**，让子进程继承 PATH。官方 CI 仅测 Linux。
+⚠️ 两个坑 + Windows 现状：① Makefile `make init-qlib-env` 建的环境叫 `qlibRDAgent`，与代码实际用的 `rdagent4qlib` **对不上**，该 target 已过时；② 官方 CI 仅测 Linux，`LocalEnv`/`QlibCondaEnv` 原版在 Windows 上有 4 处硬伤（`conda run … env|grep` 探测、`:` 拼 PATH、`select.poll`、GBK 解码子进程输出 + `/bin/sh` timeout 包装 + symlink 需特权）——**本 clone 已在 custom 分支打齐补丁（4 处 `NOTE(windows-compat)` 标记，commit 572fe2e8）**，并用环境 `rdagent4qlib`（py3.12 + 本仓库 custom qlib editable，含 lightgbm/catboost/xgboost/tables/torch-cpu/pyarrow + loguru/psutil/rich/pydantic-settings/openai/litellm/tiktoken/regex/fuzzywuzzy 等冒烟依赖）实测通过 `qrun -h` 真实调用链。Windows 上仍建议先 `conda activate rdagent4qlib` 再启动 rdagent；**注意本地执行无硬超时**（GNU timeout 包装被跳过，仅事后告警）。上游 merge 后若 env.py 冲突，优先保住这 4 处标记。
 
 RD-Agent 自身**不依赖 qlib 包**（requirements 里没有）；qlib 相关表达式/因子模板硬编码在 [rdagent/utils/qlib.py](rdagent/utils/qlib.py)（ALPHA20/ALPHA158 表达式字典）与 [rdagent/scenarios/qlib/experiment/factor_template|model_template](rdagent/scenarios/qlib/experiment/) 的 YAML 里。
 
-⚠️ **官方仅支持 Linux**（README/PyPI platform 标签都是 Linux）。本机是 Windows：跑量化场景需 Docker Desktop；Streamlit/Flask UI 可在 Windows 直接起。
+⚠️ **官方仅支持 Linux**（README/PyPI platform 标签都是 Linux）。本机是 Windows：量化场景的 conda 路径已经 custom 分支补丁修好（见上），**无需 Docker**；Docker 路径需要 Docker Desktop。Streamlit/Flask UI 可在 Windows 直接起。
 
 ---
 
