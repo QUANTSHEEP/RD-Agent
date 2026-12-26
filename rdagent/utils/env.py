@@ -427,20 +427,26 @@ class Env(Generic[ASpecificEnvConf]):
             timeout_cmd = entry
         else:
             timeout_cmd = f"timeout --kill-after=10 {self.conf.running_timeout_period} {entry}"
-        entry_add_timeout = (
-            f"/bin/sh -c '"  # start of the sh command
-            + f"{timeout_cmd}; entry_exit_code=$?; "
-            + (
-                f"{_get_chmod_cmd(self.conf.mount_path)}; "
-                # We don't have to change the permission of the cache and input folder to remove it
-                # + f"if [ -d {self.conf.mount_path}/cache ]; then chmod 777 {self.conf.mount_path}/cache; fi; " +
-                #     f"if [ -d {self.conf.mount_path}/input ]; then chmod 777 {self.conf.mount_path}/input; fi; "
-                if isinstance(self.conf, DockerConf)
-                else ""
+        if isinstance(self, LocalEnv) and os.name == "nt":
+            # NOTE(windows-compat): /bin/sh and GNU timeout don't exist on a Windows host.
+            # Docker flows still get the wrapper (their container is Linux). The timeout is
+            # then only checked post-hoc in __run_with_retry (no hard kill).
+            entry_add_timeout = entry
+        else:
+            entry_add_timeout = (
+                f"/bin/sh -c '"  # start of the sh command
+                + f"{timeout_cmd}; entry_exit_code=$?; "
+                + (
+                    f"{_get_chmod_cmd(self.conf.mount_path)}; "
+                    # We don't have to change the permission of the cache and input folder to remove it
+                    # + f"if [ -d {self.conf.mount_path}/cache ]; then chmod 777 {self.conf.mount_path}/cache; fi; " +
+                    #     f"if [ -d {self.conf.mount_path}/input ]; then chmod 777 {self.conf.mount_path}/input; fi; "
+                    if isinstance(self.conf, DockerConf)
+                    else ""
+                )
+                + "exit $entry_exit_code"
+                + "'"  # end of the sh command
             )
-            + "exit $entry_exit_code"
-            + "'"  # end of the sh command
-        )
 
         if self.conf.enable_cache:
             result = self.cached_run(
@@ -640,14 +646,25 @@ class LocalEnv(Env[ASpecificLocalConf]):
                         link_path.parent.mkdir(parents=True, exist_ok=True)
                     if link_path.exists() or link_path.is_symlink():
                         link_path.unlink()
-                    link_path.symlink_to(real_path)
+                    if os.name == "nt":
+                        # NOTE(windows-compat): os.symlink needs admin/Developer Mode; a
+                        # directory junction (mklink /J) is the privilege-free equivalent.
+                        subprocess.check_call(
+                            f"cmd /c mklink /J \"{link_path}\" \"{real_path}\"",
+                            shell=True,
+                        )
+                    else:
+                        link_path.symlink_to(real_path)
                     created_links.append(link_path)
                 yield
             finally:
                 for p in created_links:
                     try:
                         if p.is_symlink() or p.exists():
-                            p.unlink()
+                            if os.name == "nt" and p.is_dir() and not p.is_symlink():
+                                p.rmdir()  # junctions are directories; rmdir removes only the link
+                            else:
+                                p.unlink()
                     except FileNotFoundError:
                         pass
 
@@ -660,13 +677,15 @@ class LocalEnv(Env[ASpecificLocalConf]):
             if "CUDA_VISIBLE_DEVICES" in os.environ and "CUDA_VISIBLE_DEVICES" not in env:
                 env["CUDA_VISIBLE_DEVICES"] = os.environ["CUDA_VISIBLE_DEVICES"]
 
+            # NOTE(windows-compat): use os.pathsep (";" on Windows, ":" on POSIX) and skip
+            # the POSIX-only fallback dirs on Windows so the inherited PATH stays resolvable.
+            fallback_bins = [] if os.name == "nt" else ["/bin/", "/usr/bin/"]
             path = [
-                *self.conf.bin_path.split(":"),
-                "/bin/",
-                "/usr/bin/",
-                *env.get("PATH", "").split(":"),
+                *self.conf.bin_path.split(os.pathsep),
+                *fallback_bins,
+                *env.get("PATH", os.environ.get("PATH", "")).split(os.pathsep),
             ]
-            env["PATH"] = ":".join(path)
+            env["PATH"] = os.pathsep.join(path)
 
             if entry is None:
                 entry = self.conf.default_entry
@@ -691,6 +710,8 @@ class LocalEnv(Env[ASpecificLocalConf]):
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
+                encoding="utf-8",  # NOTE(windows-compat): default would be the locale codec (e.g. GBK), which chokes on UTF-8 child output
+                errors="replace",
                 shell=True,
                 bufsize=1,
                 universal_newlines=True,
@@ -700,7 +721,7 @@ class LocalEnv(Env[ASpecificLocalConf]):
             if process.stdout is None or process.stderr is None:
                 raise RuntimeError("The subprocess did not correctly create stdout/stderr pipes")
 
-            if self.conf.live_output:
+            if self.conf.live_output and hasattr(select, "poll"):
                 stdout_fd = process.stdout.fileno()
                 stderr_fd = process.stderr.fileno()
 
@@ -738,6 +759,13 @@ class LocalEnv(Env[ASpecificLocalConf]):
                 if remaining_error:
                     Console().print(remaining_error.strip(), markup=False)
                     combined_output += remaining_error
+            elif self.conf.live_output:
+                # NOTE(windows-compat): select.poll() is POSIX-only; on Windows fall back to
+                # communicate() (output is captured, but not streamed live).
+                out, err = process.communicate()
+                Console().print(out, end="", markup=False)
+                Console().print(err, end="", markup=False)
+                combined_output = out + err
             else:
                 # Sacrifice real-time output to avoid possible standard I/O hangs
                 out, err = process.communicate()
@@ -766,13 +794,22 @@ class CondaConf(LocalConf):
         This is called during initialization and can be called again after prepare()
         to ensure bin_path is set correctly even if the conda env was just created.
         """
+        if os.name == "nt":
+            # NOTE(windows-compat): the Unix `env`/`grep` tools don't exist on Windows;
+            # probe the PATH through the env's own python instead.
+            probe_cmd = (
+                f"conda run -n {self.conda_env_name} --no-capture-output "
+                "python -c \"import os; print('PATH=' + os.environ['PATH'])\""
+            )
+        else:
+            probe_cmd = f"conda run -n {self.conda_env_name} --no-capture-output env | grep '^PATH='"
         conda_path_result = subprocess.run(
-            f"conda run -n {self.conda_env_name} --no-capture-output env | grep '^PATH='",
+            probe_cmd,
             capture_output=True,
             text=True,
             shell=True,
         )
-        self.bin_path = conda_path_result.stdout.strip().split("=")[1] if conda_path_result.returncode == 0 else ""
+        self.bin_path = conda_path_result.stdout.strip().split("=", 1)[1] if conda_path_result.returncode == 0 else ""
 
 
 class MLECondaConf(CondaConf):
