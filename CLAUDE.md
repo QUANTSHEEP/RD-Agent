@@ -4,7 +4,34 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 > 本文件面向在本仓库工作的 AI 编程助手（Claude Code），仿照 [../qlib/CLAUDE.md](../qlib/CLAUDE.md) 的风格：**精确的代码地图 + 约定 + 踩坑点**。用户教程见官方 [README.md](README.md) 与 [docs/](docs/)（中文镜像 [docs_zh/](docs_zh/README.md)）。
 
-RD-Agent 是微软开源的 **R&D 自动化智能体框架**：用 LLM 循环执行「提出假设 (R) → 实现实验 (D) → 真实环境验证 → 从反馈进化」。语言 Python ≥3.10（CI 测 3.10/3.11），组件间用 **pydantic-settings + 类名字符串反射** 解耦。当前版本 1.0.0（main 分支，remote = microsoft/RD-Agent）。
+RD-Agent 是微软开源的 **R&D 自动化智能体框架**：用 LLM 循环执行「提出假设 (R) → 实现实验 (D) → 真实环境验证 → 从反馈进化」。语言 Python ≥3.10（CI 测 3.10/3.11），组件间用 **pydantic-settings + 类名字符串反射** 解耦。当前版本 1.0.0（上游 microsoft/RD-Agent main；本仓库为 QUANTSHEEP fork，分支与同步约定见下节）。
+
+---
+
+## 分支与同步约定（QUANTSHEEP fork）
+
+本仓库是 [microsoft/RD-Agent](https://github.com/microsoft/RD-Agent) 在 [QUANTSHEEP](https://github.com/QUANTSHEEP) 组织下的 fork，与本地 qlib 仓库（`q:\QUANTSHEEP\qlib`）采用**同一套双分支结构**：
+
+| 分支 | 用途 | 规则 |
+|---|---|---|
+| `main` | 官方镜像，只做同步 | **禁止提交任何本地改动**，保持与上游可 fast-forward |
+| `custom` | 本地修改分支 | 本文件、[docs_zh/](docs_zh/README.md) 等全部自加内容都在这里，日常开发提交到此分支 |
+
+- remote：`origin` = `git@github.com:QUANTSHEEP/RD-Agent.git`（SSH，fork）、`upstream` = `https://github.com/microsoft/RD-Agent.git`（HTTPS，官方）。本地 `main` 跟踪 `upstream/main`，`custom` 跟踪 `origin/custom`。
+- 日常同步官方（PowerShell）：
+
+```powershell
+cd q:\QUANTSHEEP\RD-Agent
+git switch main
+git pull                 # 从 upstream（microsoft）拉最新
+git push origin main     # 推回 fork，保持 GitHub 侧 main 不掉队
+git switch custom
+git merge main           # 官方更新带入 custom（也可 rebase，固定一种即可）
+```
+
+- 也可在 GitHub fork 页面点「Sync fork」按钮同步 main，然后本地 `git pull origin main`。
+- 回馈官方：从 `custom` 切一条干净分支向 `microsoft/RD-Agent:main` 发 PR（commit message 遵循 conventional commits，见 §11 第 6 条）。
+- ⚠️ `CLAUDE.md` / `docs_zh/` 仅存在于 `custom`；上游若将来新增同名路径，merge 时是正常冲突（双方均已跟踪），按块取舍即可。
 
 ---
 
