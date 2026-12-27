@@ -46,13 +46,15 @@ def ui(port=19899, log_dir="", debug: bool = False, data_science: bool = False):
     """
     start web app to show the log traces.
     """
+    # NOTE(windows-compat): launching the bare `streamlit` console script assumes it is on
+    # PATH (i.e. the env is activated). `sys.executable -m streamlit` works regardless.
     if data_science:
         with rpath("rdagent.log.ui", "dsapp.py") as app_path:
-            cmds = ["streamlit", "run", app_path, f"--server.port={port}"]
+            cmds = [sys.executable, "-m", "streamlit", "run", str(app_path), f"--server.port={port}"]
             subprocess.run(cmds)
         return
     with rpath("rdagent.log.ui", "app.py") as app_path:
-        cmds = ["streamlit", "run", app_path, f"--server.port={port}"]
+        cmds = [sys.executable, "-m", "streamlit", "run", str(app_path), f"--server.port={port}"]
         if log_dir or debug:
             cmds.append("--")
         if log_dir:
