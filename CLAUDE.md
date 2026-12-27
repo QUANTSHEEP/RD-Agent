@@ -235,6 +235,14 @@ asyncio.run(loop.run(loop_n=1))   # 跑一轮：propose→exp_gen→coding→run
 
 无 Docker/LLM key 时至少可跑离线单测与文档构建验证改动。
 
+**断点续跑实测须知（2026-12-27，六轮实测沉淀）**
+
+1. `--loop-n N` 是**从 loop 0 起的总踢出预算**，不是"再跑 N 轮"——已完成的历史循环照样消耗预算。从第 K 轮续跑剩余 R 轮：预算给 `K + R`。
+2. 从**全部步骤走完的检查点**（`<loop>/4_record`）续跑会静默空转 exit 0；从 `<loop>/3_feedback` 等未完成检查点续跑正常。
+3. ⚠️ **已知限制**：续跑（`--path`）场景下 `QlibFactorRunner.develop` 命中 pickle 缓存返回与 SOTA 逐位相同的历史结果（禁用 `CACHE_WITH_PICKLE=false` 环境变量也无效），导致续跑的循环"新因子"进不了回测——首轮 fresh 运行不受影响（首轮改进真实有效）。**多轮进化请一次 fresh 启动 `--loop-n N` 跑完，不要用续跑链式推进**；`--path` 仅用于故障恢复后验证。
+4. Windows 上因子去重 IC 计算已改串行 `groupby.apply`（pandarallel 不支持 Windows，commit `ae9173ea`）。
+5. 运行统一加 `PYTHONUTF8=1`；CLI typer 参数用连字符（`--loop-n`）。
+
 ---
 
 *本文档基于 RD-Agent main 分支 release 1.0.0（2026-12）源码核对，行号随提交漂移，以类名/符号为准。*
