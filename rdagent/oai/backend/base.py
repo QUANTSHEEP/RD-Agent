@@ -492,6 +492,14 @@ class APIBackend(ABC):
 
     def create_embedding(self, input_content: str | list[str], *args, **kwargs) -> list[float] | list[list[float]]:  # type: ignore[no-untyped-def]
         input_content_list = [input_content] if isinstance(input_content, str) else input_content
+        # NOTE(windows-compat/pragmatic): knowledge-base queries can embed very long accumulated
+        # trace text; providers (e.g. Zhipu embedding-3, 8192-token cap) reject over-long inputs
+        # with an unretryable 400, which killed multi-loop runs. Drop empties and hard-cap each
+        # string; retrieval quality degrades gracefully instead of crashing the loop.
+        MAX_EMBED_CHARS = 12000
+        input_content_list = [s[:MAX_EMBED_CHARS] for s in input_content_list if s and s.strip()]
+        if not input_content_list:
+            input_content_list = [" "]
         resp = self._try_create_chat_completion_or_embedding(  # type: ignore[misc]
             input_content_list=input_content_list,
             embedding=True,
