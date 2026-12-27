@@ -14,6 +14,7 @@ import re
 import select
 import shutil
 import subprocess
+import threading
 import time
 import uuid
 import zipfile
@@ -33,6 +34,7 @@ from typing import (
     Iterable,
     Mapping,
     Optional,
+    TextIO,
     TypeVar,
     cast,
 )
@@ -760,12 +762,34 @@ class LocalEnv(Env[ASpecificLocalConf]):
                     Console().print(remaining_error.strip(), markup=False)
                     combined_output += remaining_error
             elif self.conf.live_output:
-                # NOTE(windows-compat): select.poll() is POSIX-only; on Windows fall back to
-                # communicate() (output is captured, but not streamed live).
-                out, err = process.communicate()
-                Console().print(out, end="", markup=False)
-                Console().print(err, end="", markup=False)
-                combined_output = out + err
+                # NOTE(windows-compat): select.poll() is POSIX-only; on Windows stream the
+                # output with two reader threads instead (same live behaviour as the poll
+                # branch). The threads also keep draining the pipes, so process.wait()
+                # below cannot deadlock on full buffers.
+                print_lock = threading.Lock()
+                streamed: list[str] = []
+
+                def _pump(stream: TextIO) -> None:
+                    while True:
+                        line = stream.readline()
+                        if line == "":
+                            break
+                        with print_lock:
+                            Console().print(line.rstrip(), markup=False)
+                        streamed.append(line)
+
+                readers = [
+                    threading.Thread(target=_pump, args=(process.stdout,), daemon=True),
+                    threading.Thread(target=_pump, args=(process.stderr,), daemon=True),
+                ]
+                for reader in readers:
+                    reader.start()
+
+                process.wait()
+                # Grace period: a grandchild process may still hold the pipe handles open.
+                for reader in readers:
+                    reader.join(timeout=10)
+                combined_output = "".join(streamed)
             else:
                 # Sacrifice real-time output to avoid possible standard I/O hangs
                 out, err = process.communicate()
@@ -809,7 +833,14 @@ class CondaConf(LocalConf):
             text=True,
             shell=True,
         )
-        self.bin_path = conda_path_result.stdout.strip().split("=", 1)[1] if conda_path_result.returncode == 0 else ""
+        # Take the first line that is exactly the PATH assignment: `conda run` may print
+        # extra warning/banner lines on either platform, and a raw strip().split("=")
+        # would fold them (and embedded "=" in PATH values) into bin_path.
+        probe_line = next(
+            (line for line in conda_path_result.stdout.splitlines() if line.startswith("PATH=")),
+            "",
+        )
+        self.bin_path = probe_line.split("=", 1)[1] if conda_path_result.returncode == 0 and probe_line else ""
 
 
 class MLECondaConf(CondaConf):
