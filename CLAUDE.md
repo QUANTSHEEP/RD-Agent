@@ -218,7 +218,12 @@ dotenv run -- python rdagent/log/mle_summary.py grade <log目录的上级>
 
 ```python
 # 前置：.env 配好 CHAT_MODEL/EMBEDDING_MODEL；宿主 ~/.qlib/qlib_data/cn_data 就绪
-# 执行环境默认 conda（自动建 rdagent4qlib 环境装上游 qlib）；要 Docker 则设 MODEL_COSTEER_ENV_TYPE=docker
+# 本机(2026-12)已配好双环境，从 Q:\QUANTSHEEP\RD-Agent 目录运行：
+#   主进程: conda env `rdagent` (py3.12, pip install -e 本仓库, Scripts\rdagent.exe)
+#           ⚠️ pip 装完需 pin pandas==2.3.3（pandas 3.x 与 pandarallel 不兼容，已实测踩坑）
+#   执行环境: conda env `rdagent4qlib` (py3.12, custom qlib editable + lightgbm/catboost/xgboost/tables/torch)
+#   .env 已设 MODEL_COSTEER_ENV_TYPE=conda + FACTOR_COSTEER_PYTHON_BIN=<rdagent4qlib的python>
+# 执行环境默认 conda（代码自动建 rdagent4qlib 环境装上游 qlib）；要 Docker 则设 MODEL_COSTEER_ENV_TYPE=docker
 from rdagent.app.qlib_rd_loop.conf import FACTOR_PROP_SETTING
 from rdagent.app.qlib_rd_loop.factor import FactorRDLoop
 
