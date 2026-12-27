@@ -242,6 +242,9 @@ asyncio.run(loop.run(loop_n=1))   # 跑一轮：propose→exp_gen→coding→run
 3. ⚠️ **已知限制**：续跑（`--path`）场景下 `QlibFactorRunner.develop` 命中 pickle 缓存返回与 SOTA 逐位相同的历史结果（禁用 `CACHE_WITH_PICKLE=false` 环境变量也无效），导致续跑的循环"新因子"进不了回测——首轮 fresh 运行不受影响（首轮改进真实有效）。**多轮进化请一次 fresh 启动 `--loop-n N` 跑完，不要用续跑链式推进**；`--path` 仅用于故障恢复后验证。
 4. Windows 上因子去重 IC 计算已改串行 `groupby.apply`（pandarallel 不支持 Windows，commit `ae9173ea`）。
 5. 运行统一加 `PYTHONUTF8=1`；CLI typer 参数用连字符（`--loop-n`）。
+6. ⚠️ **禁止并发多个 fin_factor 运行**（2026-12-28 实测）：两个运行同时跑会抢占共享 `pickle_cache/`、workspace、conda 环境句柄——轻则 spawn worker 连环 `DuplicateHandle WinError 5`（父进程先死/PID 复用），重则整棵进程树被收割（主进程无 traceback 退出码 255）。启动前先确认无残留：`Get-CimInstance Win32_Process -Filter "Name='python.exe'" | ? { $_.CommandLine -match 'fin_factor' }`；发现孤儿运行连同 rdagent4qlib 的残留 worker 一并清理。
+7. factor_template 三个 conf 的 `qlib_init` 已注入 `kernels: 4`（2026-12-28，custom 补丁）：默认 `cpu_count()-2`=22 的 spawn 波在该机有间歇性 WinError 5 风险，小池缩短竞争窗口。注意 qlib 数据目录无磁盘表达式缓存（`~/.qlib/qlib_data/cn_data/cache` 不存在），每个 qrun 进程都是冷 spawn。
+8. **全链路验证记录（2026-12-28，fresh `--loop-n 5` 五轮全跑完）**：Loop_0 五个经典价量因子 **DECISION=True 真实改进**（IC 0.0311 vs SOTA 0.0306；费后年化超额 0.0565 vs 0.0445，相对 +27%）；Loop_1 因子除法数值不稳定→回测无指标，循环优雅跳过；Loop_2-4 因子实现成功但组合指标与 SOTA 逐位恒等→DECISION=False（候选解释：与既有因子高度相关、LightGBM 未选中，或仍有整合路径问题——后续会话可沿 Loop_4 的 new_hypothesis 方向继续）。轨迹提取：`FactorRDLoop.load(<log>/__session__/<最后loop>/4_record)` 后读 `trace.hist[i][0].hypothesis/sub_tasks/sub_results/running_info` 与 `[1].decision/observations`。
 
 ---
 

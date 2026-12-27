@@ -1,6 +1,7 @@
 qlib_init:
     provider_uri: "~/.qlib/qlib_data/cn_data"
     region: cn
+    kernels: 4  # NOTE(windows-compat): 22-kernel spawn waves intermittently die with WinError 5 in loky DuplicateHandle; small pool = shorter spawn window
 
 market: &market csi300
 benchmark: &benchmark SH000300
