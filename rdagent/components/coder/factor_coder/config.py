@@ -37,7 +37,12 @@ def get_factor_env(
 ) -> Env:
     conf = FactorCoSTEERSettings()
     if hasattr(conf, "python_bin"):
-        env = LocalEnv(conf=(CondaConf(conda_env_name=os.environ.get("CONDA_DEFAULT_ENV"))))
+        # NOTE(windows-compat): CONDA_DEFAULT_ENV is only set by `conda activate`; running the
+        # CLI with an absolute python path leaves it unset -> pydantic ValidationError on None.
+        # Fall back to the default qlib execution env (same default as QlibCondaConf), where
+        # pandas/tables are guaranteed to exist for factor self-test runs.
+        conda_env_name = os.environ.get("CONDA_DEFAULT_ENV") or "rdagent4qlib"
+        env = LocalEnv(conf=(CondaConf(conda_env_name=conda_env_name)))
     env.conf.extra_volumes = extra_volumes.copy()
     env.conf.running_timeout_period = running_timeout_period
     if enable_cache is not None:
