@@ -1,3 +1,5 @@
+import os
+
 from pathlib import Path
 
 import pandas as pd
@@ -45,13 +47,19 @@ class QlibFactorRunner(CachedRunner[QlibFactorExperiment]):
 
     def deduplicate_new_factors(self, SOTA_feature: pd.DataFrame, new_feature: pd.DataFrame) -> pd.DataFrame:
         # calculate the IC between each column of SOTA_feature and new_feature
-        # if the IC is larger than a threshold, remove the new_feature column
+        # if the IC is larger than a threshold, remove the new_feature_column
         # return the new_feature
 
         concat_feature = pd.concat([SOTA_feature, new_feature], axis=1)
+        # NOTE(windows-compat): pandarallel is fork-based and officially unsupported on
+        # Windows; under spawn its workers cannot execute correctly, so parallel_apply
+        # yields degenerate ICs and the `< 0.99` filter then silently drops EVERY new
+        # factor (observed: resumed loops returned bit-for-bit SOTA-identical results,
+        # even for a deliberate random control factor). Serial apply is correct everywhere.
+        gb = concat_feature.groupby("datetime")
+        apply_method = gb.parallel_apply if os.name != "nt" else gb.apply
         IC_max = (
-            concat_feature.groupby("datetime")
-            .parallel_apply(
+            apply_method(
                 lambda x: self.calculate_information_coefficient(x, SOTA_feature.shape[1], new_feature.shape[1])
             )
             .mean()
